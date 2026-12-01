@@ -1,0 +1,304 @@
+"use client";
+
+import { useState } from "react";
+import { toast } from "react-hot-toast";
+import { ShieldCheck, UserCheck, Mail, Phone } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { apiClient } from "@/shared/api/api-client";
+import { useQuery } from "@/hooks/useQuery";
+import { Modal } from "@/components/availability/AvailabilityDialogs";
+import { formatPhone } from "@/lib/utils/format";
+
+type AssistantStatus = "pending" | "approved" | "rejected" | "suspended";
+
+type Assistant = {
+  id: string;
+  fullName: string;
+  status: AssistantStatus;
+  rejectionReason: string | null;
+  createdAt: string;
+  email: string | null;
+  phone: string | null;
+};
+
+const STATUS_STYLE: Record<AssistantStatus, string> = {
+  approved: "bg-herb-green/10 text-herb-green",
+  pending: "bg-amber-50 text-amber-700",
+  rejected: "bg-red-50 text-red-600",
+  suspended: "bg-slate-100 text-slate-600",
+};
+
+function useMyAssistants() {
+  return useQuery<Assistant[]>(
+    () => apiClient<{ data: Assistant[] }>("/api/pro/assistants").then((r) => r.data),
+    []
+  );
+}
+
+async function updateAssistantStatus(id: string, status: AssistantStatus, reason?: string): Promise<void> {
+  await apiClient(`/api/pro/assistants/${id}`, {
+    method: "POST",
+    body: JSON.stringify({ status, reason }),
+  });
+}
+
+export default function ProAssistantsPage() {
+  const { data: assistants, loading, refetch } = useMyAssistants();
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [suspendingId, setSuspendingId] = useState<string | null>(null);
+  const [reactivatingId, setReactivatingId] = useState<string | null>(null);
+  const [rejecting, setRejecting] = useState<Assistant | null>(null);
+  const [rejectionReason, setRejectionReason] = useState("");
+  const [confirmAction, setConfirmAction] = useState<{ assistant: Assistant; action: "approve" | "suspend" | "reactivate" } | null>(null);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="w-8 h-8 border-4 border-copper border-t-transparent rounded-full animate-spin"></div>
+      </div>
+    );
+  }
+
+  const pendingCount = (assistants ?? []).filter((a) => a.status === "pending").length;
+
+  async function handleApprove(assistant: Assistant) {
+    setApprovingId(assistant.id);
+    try {
+      await updateAssistantStatus(assistant.id, "approved");
+      toast.success(`${assistant.fullName} approved`);
+      refetch();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to approve assistant");
+    } finally {
+      setApprovingId(null);
+    }
+  }
+
+  async function handleSuspend(assistant: Assistant) {
+    setSuspendingId(assistant.id);
+    try {
+      await updateAssistantStatus(assistant.id, "suspended");
+      toast.success(`${assistant.fullName} suspended`);
+      refetch();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to suspend assistant");
+    } finally {
+      setSuspendingId(null);
+    }
+  }
+
+  async function handleReactivate(assistant: Assistant) {
+    setReactivatingId(assistant.id);
+    try {
+      await updateAssistantStatus(assistant.id, "approved");
+      toast.success(`${assistant.fullName} reactivated`);
+      refetch();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to reactivate assistant");
+    } finally {
+      setReactivatingId(null);
+    }
+  }
+
+  async function handleReject(e: React.FormEvent) {
+    e.preventDefault();
+    if (!rejectionReason.trim()) {
+      toast.error("Please specify a reason for rejection");
+      return;
+    }
+    try {
+      await updateAssistantStatus(rejecting!.id, "rejected", rejectionReason);
+      toast.success("Assistant request rejected");
+      setRejecting(null);
+      setRejectionReason("");
+      refetch();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to reject assistant");
+    }
+  }
+
+  return (
+    <div className="px-4 sm:px-6 lg:px-8 py-6 max-w-4xl mx-auto">
+      <div className="mb-6">
+        <h1 className="font-display text-2xl font-bold text-foreground">Assistants</h1>
+        <p className="text-sm text-muted-foreground mt-0.5">
+          {(assistants ?? []).length} linked {(assistants ?? []).length === 1 ? "assistant" : "assistants"}
+          {pendingCount > 0 && ` · ${pendingCount} awaiting your approval`}
+        </p>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-border divide-y divide-border overflow-hidden">
+        {(assistants ?? []).map((a) => (
+          <div key={a.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4">
+            <div className="w-10 h-10 rounded-xl bg-copper/10 flex items-center justify-center flex-shrink-0">
+              <span className="text-copper text-sm font-bold">
+                {a.fullName?.split(" ").slice(-1)[0]?.[0] ?? "A"}
+              </span>
+            </div>
+            <div className="flex-1 min-w-[180px]">
+              <p className="font-medium text-foreground">{a.fullName}</p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 text-[11px] text-muted-foreground">
+                {a.email && (
+                  <span className="flex items-center gap-1">
+                    <Mail size={11} /> <span className="break-all">{a.email}</span>
+                  </span>
+                )}
+                {a.phone && (
+                  <span className="flex items-center gap-1">
+                    <Phone size={11} /> {formatPhone(a.phone)}
+                  </span>
+                )}
+              </div>
+              {(a.status === "rejected" || a.status === "suspended") && a.rejectionReason && (
+                <p className="text-[10px] text-red-500 mt-1 italic">&quot;{a.rejectionReason}&quot;</p>
+              )}
+            </div>
+            <span className={cn("text-[10px] font-semibold px-2.5 py-1 rounded-full capitalize flex-shrink-0", STATUS_STYLE[a.status])}>
+              {a.status}
+            </span>
+            {a.status === "pending" && (
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <button
+                  disabled={approvingId === a.id}
+                  onClick={() => setConfirmAction({ assistant: a, action: "approve" })}
+                  className="bg-herb-green text-white text-xs font-semibold px-3 py-1.5 rounded-xl hover:bg-herb-green/90 transition-all disabled:opacity-60"
+                >
+                  {approvingId === a.id ? "Approving…" : "Approve"}
+                </button>
+                <button
+                  onClick={() => setRejecting(a)}
+                  className="border border-red-200 text-red-600 text-xs font-semibold px-3 py-1.5 rounded-xl hover:bg-red-50 transition-all"
+                >
+                  Reject
+                </button>
+              </div>
+            )}
+            {a.status === "approved" && (
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <button
+                  disabled={suspendingId === a.id}
+                  onClick={() => setConfirmAction({ assistant: a, action: "suspend" })}
+                  className="border border-amber-200 text-amber-700 text-xs font-semibold px-3 py-1.5 rounded-xl hover:bg-amber-50 transition-all disabled:opacity-60"
+                >
+                  {suspendingId === a.id ? "Suspending…" : "Suspend"}
+                </button>
+              </div>
+            )}
+            {a.status === "suspended" && (
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <button
+                  disabled={reactivatingId === a.id}
+                  onClick={() => setConfirmAction({ assistant: a, action: "reactivate" })}
+                  className="bg-herb-green text-white text-xs font-semibold px-3 py-1.5 rounded-xl hover:bg-herb-green/90 transition-all disabled:opacity-60"
+                >
+                  {reactivatingId === a.id ? "Reactivating…" : "Reactivate"}
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+        {(assistants ?? []).length === 0 && (
+          <div className="px-5 py-16 text-center">
+            <UserCheck className="mx-auto text-muted-foreground/40" size={32} />
+            <p className="text-sm text-muted-foreground mt-3">No assistants have linked to your account yet.</p>
+            <p className="text-xs text-muted-foreground/70 mt-1">
+              Assistants can request access from the sign-in page — they&apos;ll appear here for your approval.
+            </p>
+          </div>
+        )}
+      </div>
+
+
+      <Modal open={!!confirmAction} onClose={() => setConfirmAction(null)}>
+        {confirmAction && (
+          <div className="space-y-4">
+            <h2 className="font-semibold text-foreground pr-6">
+              {confirmAction.action === "approve"
+                ? `Approve ${confirmAction.assistant.fullName}?`
+                : confirmAction.action === "suspend"
+                ? `Suspend ${confirmAction.assistant.fullName}?`
+                : `Reactivate ${confirmAction.assistant.fullName}?`}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {confirmAction.action === "approve"
+                ? "They'll get full access to your practitioner dashboard."
+                : confirmAction.action === "suspend"
+                ? "They will immediately lose access to your practitioner dashboard. You can reactivate them later."
+                : "Their access to your practitioner dashboard will be restored."}
+            </p>
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                className="flex-1 py-2.5 border border-border rounded-xl text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { assistant, action } = confirmAction;
+                  setConfirmAction(null);
+                  if (action === "approve") handleApprove(assistant);
+                  else if (action === "suspend") handleSuspend(assistant);
+                  else handleReactivate(assistant);
+                }}
+                className={cn(
+                  "flex-1 py-2.5 rounded-xl text-sm font-semibold text-white transition-all",
+                  confirmAction.action === "suspend" ? "bg-amber-600 hover:bg-amber-700" : "bg-herb-green hover:bg-herb-green/90",
+                )}
+              >
+                {confirmAction.action === "approve" ? "Approve" : confirmAction.action === "suspend" ? "Suspend" : "Reactivate"}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {rejecting && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+          <div className="bg-white rounded-2xl w-full max-w-md shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+              <h2 className="font-semibold text-foreground flex items-center gap-2 text-red-600">
+                <ShieldCheck className="text-red-500" size={18} /> Reject Assistant Request
+              </h2>
+              <button onClick={() => setRejecting(null)} className="text-muted-foreground hover:text-foreground">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                  <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            </div>
+            <form onSubmit={handleReject} className="px-6 py-5 space-y-4">
+              <div>
+                <label className="text-xs font-semibold text-foreground block mb-2">Rejection Reason</label>
+                <textarea
+                  required
+                  rows={4}
+                  value={rejectionReason}
+                  onChange={(e) => setRejectionReason(e.target.value)}
+                  placeholder="Let them know why this request was declined…"
+                  className="w-full px-3.5 py-2.5 text-sm border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500/50 bg-white placeholder:text-muted-foreground transition-all resize-none"
+                />
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setRejecting(null)}
+                  className="flex-1 py-2.5 border border-border rounded-xl text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 bg-red-600 text-white rounded-xl text-sm font-semibold hover:bg-red-700 transition-all"
+                >
+                  Reject Request
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
